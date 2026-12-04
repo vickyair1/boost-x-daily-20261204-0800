@@ -27,6 +27,7 @@ const STATUS_URL =
 interface NormalizedPost {
   url: string;
   id: string;
+  handle: string | null;
 }
 
 function fail(message: string): never {
@@ -48,7 +49,7 @@ function normalize(raw: unknown, index: number): NormalizedPost {
     handle === undefined
       ? `https://x.com/i/web/status/${id}`
       : `https://x.com/${handle}/status/${id}`;
-  return { url, id };
+  return { url, id, handle: handle === undefined ? null : handle.toLowerCase() };
 }
 
 function loadPosts(): NormalizedPost[] {
@@ -74,6 +75,14 @@ function loadPosts(): NormalizedPost[] {
     }
     seen.add(post.id);
   }
+  // The bounty reads every named post as one account's entry: posts that
+  // carry a handle must all name the same account (X handles compare
+  // case-insensitively). Handle-less i/web/status addresses name no
+  // account and may sit beside them.
+  const handles = new Set(posts.map((p) => p.handle).filter((h) => h !== null));
+  if (handles.size > 1) {
+    fail(`POSTS.json mixes X accounts (${[...handles].join(', ')}); one entry names one account`);
+  }
   return posts;
 }
 
@@ -98,6 +107,14 @@ function main(): void {
       2,
     ) + '\n';
   writeFileSync(join(OUTPUT_DIR, 'entry.json'), entryJson);
+  // Round-trip guard: the bytes just written must parse back to the same
+  // post list, so a short or corrupt write fails here instead of
+  // shipping as the entry.
+  const written = JSON.parse(readFileSync(join(OUTPUT_DIR, 'POSTS.json'), 'utf8')) as { posts?: unknown };
+  const expected = posts.map((p) => p.url);
+  if (JSON.stringify(written.posts) !== JSON.stringify(expected)) {
+    fail('written POSTS.json does not round-trip to the validated post list');
+  }
   console.log(`boost-x-daily-20261204-0800: ${posts.length} post(s) validated`);
 }
 
